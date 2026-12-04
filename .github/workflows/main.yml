@@ -96,26 +96,66 @@ jobs:
           Start-Process msiexec.exe -ArgumentList @("/i", $installer, "/quiet", "/norestart") -Wait
           Remove-Item $installer -Force
 
-      - name: Conectar à tailnet e obter IP
+      - name: Autorizar Tailscale pelo link e obter IP
         id: tailscale
         shell: pwsh
-        env:
-          TS_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
           $ErrorActionPreference = "Stop"
-          if ([string]::IsNullOrWhiteSpace($env:TS_AUTH_KEY)) {
-            throw "Secret TAILSCALE_AUTH_KEY não configurado no GitHub."
-          }
           $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
-          & $ts up "--authkey=$env:TS_AUTH_KEY" "--hostname=astra-core-$env:GITHUB_RUN_ID" --accept-routes
+          if (!(Test-Path -LiteralPath $ts)) { throw "Executável do Tailscale não encontrado: $ts" }
+
+          # Inicia o login em segundo plano para que o link de autorização
+          # possa ser publicado no resumo enquanto o Tailscale aguarda aprovação.
+          $stdout = Join-Path $env:TEMP "tailscale-up-out.txt"
+          $stderr = Join-Path $env:TEMP "tailscale-up-err.txt"
+          Remove-Item $stdout,$stderr -Force -ErrorAction SilentlyContinue
+          $proc = Start-Process -FilePath $ts -ArgumentList @("up", "--hostname=astra-core-$env:GITHUB_RUN_ID", "--accept-routes") -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+
           $ip = $null
-          for ($i = 0; $i -lt 30 -and -not $ip; $i++) {
-            Start-Sleep -Seconds 3
-            $candidate = & $ts ip -4
-            if ($LASTEXITCODE -eq 0 -and $candidate) { $ip = ($candidate | Select-Object -First 1).Trim() }
+          $loginUrl = $null
+          $published = $false
+          for ($i = 0; $i -lt 120 -and -not $ip; $i++) {
+            Start-Sleep -Seconds 5
+
+            $output = ""
+            if (Test-Path $stdout) { $output += Get-Content $stdout -Raw -ErrorAction SilentlyContinue }
+            if (Test-Path $stderr) { $output += Get-Content $stderr -Raw -ErrorAction SilentlyContinue }
+
+            if (-not $loginUrl -and $output -match 'https://login\.tailscale\.com/a/[A-Za-z0-9]+') {
+              $loginUrl = $Matches[0]
+            }
+            if ($loginUrl -and -not $published) {
+              @"
+          ## Autorizar ASTRA CORE no Tailscale
+
+          Abra este link e aprove o novo dispositivo:
+          $loginUrl
+
+          Depois de aprovar, esta execução continuará automaticamente e exibirá o IP para conectar pelo Windows App.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              Write-Host "Link de autorização do Tailscale: $loginUrl"
+              $published = $true
+            }
+
+            $candidate = & $ts ip -4 2>$null
+            if ($LASTEXITCODE -eq 0 -and $candidate) {
+              $value = ($candidate | Select-Object -First 1).Trim()
+              if ($value -match '^100\.') { $ip = $value }
+            }
+
+            if ($proc.HasExited -and -not $ip -and -not $loginUrl -and $proc.ExitCode -ne 0) {
+              throw "O Tailscale encerrou sem gerar link de autorização. Saída: $output"
+            }
           }
-          if (-not $ip) { throw "O Tailscale não forneceu um IPv4." }
+
+          if (-not $ip) {
+            $output = ""
+            if (Test-Path $stdout) { $output += Get-Content $stdout -Raw -ErrorAction SilentlyContinue }
+            if (Test-Path $stderr) { $output += Get-Content $stderr -Raw -ErrorAction SilentlyContinue }
+            throw "Não foi possível concluir a autorização do Tailscale em 10 minutos. Saída: $output"
+          }
           "IP=$ip" >> $env:GITHUB_OUTPUT
+          Write-Host "Tailscale conectado. IPv4: $ip"
 
       - name: Testar RDP e publicar dados de conexão
         shell: pwsh
