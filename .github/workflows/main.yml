@@ -12,6 +12,25 @@ jobs:
     timeout-minutes: 350
 
     steps:
+      - name: Baixar arquivos do repositório
+        uses: actions/checkout@v4
+
+      - name: Aplicar wallpaper ASTRA CORE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $src = Join-Path $env:GITHUB_WORKSPACE ".github/workflows/file_000000002898820eb5a32db3d44bab60.png"
+          if (!(Test-Path $src)) { throw "Arquivo de wallpaper não encontrado." }
+          $dir = "C:\ProgramData\ASTRA-CORE"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $dst = Join-Path $dir "wallpaper.png"
+          Copy-Item $src $dst -Force
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name Wallpaper -Value $dst
+          Set-ItemProperty -Path $key -Name WallpaperStyle -Value "10"
+          Write-Host "Wallpaper instalado em $dst"
+
       - name: Ativar Área de Trabalho Remota com NLA
         shell: pwsh
         run: |
