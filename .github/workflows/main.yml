@@ -15,21 +15,46 @@ jobs:
       - name: Baixar arquivos do repositório
         uses: actions/checkout@v4
 
-      - name: Aplicar wallpaper ASTRA CORE
+      - name: Preparar wallpaper ASTRA CORE
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $src = Join-Path $env:GITHUB_WORKSPACE ".github/workflows/file_000000002898820eb5a32db3d44bab60.png"
-          if (!(Test-Path $src)) { throw "Arquivo de wallpaper não encontrado." }
-          $dir = "C:\ProgramData\ASTRA-CORE"
+          if (!(Test-Path $src)) { throw "Arquivo de wallpaper não encontrado no repositório." }
+
+          $dir = Join-Path $env:ProgramData "ASTRA-CORE"
           New-Item -ItemType Directory -Path $dir -Force | Out-Null
           $dst = Join-Path $dir "wallpaper.png"
-          Copy-Item $src $dst -Force
-          $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
-          New-Item -Path $key -Force | Out-Null
-          Set-ItemProperty -Path $key -Name Wallpaper -Value $dst
-          Set-ItemProperty -Path $key -Name WallpaperStyle -Value "10"
-          Write-Host "Wallpaper instalado em $dst"
+          Copy-Item -LiteralPath $src -Destination $dst -Force
+
+          # O runner não permite gravar na chave HKLM de políticas.
+          # Em vez disso, aplica o papel de parede no perfil do usuário RDP no primeiro login.
+          $startup = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Startup"
+          New-Item -ItemType Directory -Path $startup -Force | Out-Null
+          $script = Join-Path $dir "Set-AstraWallpaper.ps1"
+          @'
+          $ErrorActionPreference = "Stop"
+          $wallpaper = Join-Path $env:ProgramData "ASTRA-CORE\wallpaper.png"
+          if (Test-Path -LiteralPath $wallpaper) {
+            Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name Wallpaper -Value $wallpaper
+            Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name WallpaperStyle -Value "10"
+            Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name TileWallpaper -Value "0"
+            Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class AstraWallpaper {
+            [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Auto)]
+            public static extern int SystemParametersInfo(int action, int param, string path, int flags);
+          }
+          "@
+            [AstraWallpaper]::SystemParametersInfo(20, 0, $wallpaper, 3) | Out-Null
+          }
+          '@ | Set-Content -LiteralPath $script -Encoding UTF8
+          $launcher = Join-Path $startup "ASTRA-CORE-Wallpaper.cmd"
+          '@echo off
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\ASTRA-CORE\Set-AstraWallpaper.ps1"
+          '@ | Set-Content -LiteralPath $launcher -Encoding ASCII
+          Write-Host "Wallpaper preparado para ser aplicado automaticamente quando AstraCore entrar no Windows."
 
       - name: Ativar Área de Trabalho Remota com NLA
         shell: pwsh
