@@ -51,7 +51,8 @@ jobs:
           }
           '@ | Set-Content -LiteralPath $script -Encoding UTF8
           $launcher = Join-Path $startup "ASTRA-CORE-Wallpaper.cmd"
-          '@echo off
+          @'
+          @echo off
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\ASTRA-CORE\Set-AstraWallpaper.ps1"
           '@ | Set-Content -LiteralPath $launcher -Encoding ASCII
           Write-Host "Wallpaper preparado para ser aplicado automaticamente quando AstraCore entrar no Windows."
