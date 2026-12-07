@@ -116,10 +116,13 @@ jobs:
           if (-not $chrome) { throw "Google Chrome não foi encontrado nem pôde ser instalado." }
 
           $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
-          New-Item -ItemType Directory -Path $desktop -Force | Out-Null
-          Get-ChildItem -LiteralPath $desktop -Force -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension -in @(".lnk", ".url", ".website") } |
-            Remove-Item -Force
+          $defaultDesktop = Join-Path $env:SystemDrive "Users\Default\Desktop"
+          foreach ($desktopPath in @($desktop, $defaultDesktop)) {
+            New-Item -ItemType Directory -Path $desktopPath -Force | Out-Null
+            Get-ChildItem -LiteralPath $desktopPath -Force -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Extension -in @(".lnk", ".url", ".website") } |
+              Remove-Item -Force
+          }
 
           $shell = New-Object -ComObject WScript.Shell
           $shortcuts = @(
