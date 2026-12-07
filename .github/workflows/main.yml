@@ -179,6 +179,24 @@ jobs:
             if (-not $loginUrl -and $output -match 'https://login\.tailscale\.com/a/[A-Za-z0-9]+') {
               $loginUrl = $Matches[0]
             }
+            $statusText = & $ts status --json 2>$null
+            if ($LASTEXITCODE -eq 0 -and $statusText) {
+              try {
+                $status = ($statusText -join [Environment]::NewLine) | ConvertFrom-Json
+
+                # No Windows, o endereço de autenticação também pode vir no campo AuthURL do status.
+                if (-not $loginUrl -and $status.AuthURL -match '^https://login\.tailscale\.com/') {
+                  $loginUrl = $status.AuthURL
+                }
+
+                if ($status.BackendState -eq "Running" -and $status.Self.TailscaleIPs) {
+                  $ip = $status.Self.TailscaleIPs | Where-Object { $_ -match '^100\.' } | Select-Object -First 1
+                }
+              } catch {
+                Write-Host "Aguardando o Tailscale retornar um estado JSON válido..."
+              }
+            }
+
             if ($loginUrl -and -not $published) {
               @"
           ## Autorizar ASTRA CORE no Tailscale
@@ -190,18 +208,6 @@ jobs:
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
               Write-Host "Link de autorização do Tailscale publicado no resumo da execução."
               $published = $true
-            }
-
-            $statusText = & $ts status --json 2>$null
-            if ($LASTEXITCODE -eq 0 -and $statusText) {
-              try {
-                $status = ($statusText -join [Environment]::NewLine) | ConvertFrom-Json
-                if ($status.BackendState -eq "Running" -and $status.Self.TailscaleIPs) {
-                  $ip = $status.Self.TailscaleIPs | Where-Object { $_ -match '^100\.' } | Select-Object -First 1
-                }
-              } catch {
-                Write-Host "Aguardando o Tailscale retornar um estado JSON válido..."
-              }
             }
 
             if (-not $ip -and $proc.HasExited -and $proc.ExitCode -ne 0 -and -not $loginUrl) {
