@@ -68,15 +68,18 @@ jobs:
           New-NetFirewallRule -DisplayName 'ASTRA CORE RDP - Tailscale only' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3389 -RemoteAddress '100.64.0.0/10' -Profile Any -ErrorAction SilentlyContinue
           Restart-Service -Name TermService -Force
 
-      - name: Criar usuário AstraCore e senha temporária
+      - name: Configurar usuário AstraCore com senha definida pelo proprietário
         id: account
         shell: pwsh
+        env:
+          ASTRA_CORE_PASSWORD: ${{ secrets.ASTRA_CORE_PASSWORD }}
         run: |
           $ErrorActionPreference = "Stop"
           $username = "AstraCore"
-          $alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%*-_"
-          $password = -join (1..22 | ForEach-Object { $alphabet[(Get-Random -Maximum $alphabet.Length)] })
-          $securePassword = ConvertTo-SecureString $password -AsPlainText -Force
+          if ([string]::IsNullOrWhiteSpace($env:ASTRA_CORE_PASSWORD)) {
+            throw "Configure o segredo ASTRA_CORE_PASSWORD em Settings > Secrets and variables > Actions antes de iniciar o workflow."
+          }
+          $securePassword = ConvertTo-SecureString $env:ASTRA_CORE_PASSWORD -AsPlainText -Force
           if (Get-LocalUser -Name $username -ErrorAction SilentlyContinue) {
             Set-LocalUser -Name $username -Password $securePassword
             Enable-LocalUser -Name $username
@@ -85,7 +88,6 @@ jobs:
           }
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username -ErrorAction SilentlyContinue
           "USERNAME=$username" >> $env:GITHUB_OUTPUT
-          "PASSWORD=$password" >> $env:GITHUB_OUTPUT
 
       - name: Instalar Tailscale
         shell: pwsh
@@ -162,7 +164,6 @@ jobs:
         env:
           PC_IP: ${{ steps.tailscale.outputs.IP }}
           PC_USER: ${{ steps.account.outputs.USERNAME }}
-          PC_PASSWORD: ${{ steps.account.outputs.PASSWORD }}
         run: |
           $ErrorActionPreference = "Stop"
           $test = Test-NetConnection -ComputerName $env:PC_IP -Port 3389 -WarningAction SilentlyContinue
@@ -174,7 +175,7 @@ jobs:
 
           - **Endereço do PC:** $env:PC_IP
           - **Usuário:** $env:PC_USER
-          - **Senha:** $env:PC_PASSWORD
+          - **Senha:** a senha privada configurada no segredo ASTRA_CORE_PASSWORD
           - **Protocolo:** RDP
           - **NLA:** ativado
 
