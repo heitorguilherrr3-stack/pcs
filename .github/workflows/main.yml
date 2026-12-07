@@ -94,9 +94,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $chromeCandidates = @(
-            "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",
-            "$env:ProgramFiles(x86)\\Google\\Chrome\\Application\\chrome.exe",
-            "$env:LOCALAPPDATA\\Google\\Chrome\\Application\\chrome.exe"
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+            "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
           )
           $chrome = $chromeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $chrome) {
@@ -108,8 +108,8 @@ jobs:
           }
 
           $edgeCandidates = @(
-            "$env:ProgramFiles(x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-            "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe"
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
           )
           $edge = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $edge) { throw "Microsoft Edge não foi encontrado no runner." }
@@ -125,7 +125,7 @@ jobs:
           $shortcuts = @(
             @{ Name = "Microsoft Edge"; Target = $edge; Icon = $edge },
             @{ Name = "Google Chrome"; Target = $chrome; Icon = $chrome },
-            @{ Name = "Gerenciador de Tarefas"; Target = "$env:WINDIR\\System32\\Taskmgr.exe"; Icon = "$env:WINDIR\\System32\\Taskmgr.exe" }
+            @{ Name = "Gerenciador de Tarefas"; Target = "$env:WINDIR\System32\Taskmgr.exe"; Icon = "$env:WINDIR\System32\Taskmgr.exe" }
           )
           foreach ($item in $shortcuts) {
             $link = $shell.CreateShortcut((Join-Path $desktop ($item.Name + ".lnk")))
@@ -151,7 +151,7 @@ jobs:
         timeout-minutes: 20
         run: |
           $ErrorActionPreference = "Stop"
-          $ts = "$env:ProgramFiles\\Tailscale\\tailscale.exe"
+          $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
           if (!(Test-Path -LiteralPath $ts)) { throw "Executável do Tailscale não encontrado: $ts" }
 
           $service = Get-Service -Name "Tailscale" -ErrorAction SilentlyContinue
