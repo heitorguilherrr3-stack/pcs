@@ -89,6 +89,53 @@ jobs:
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username -ErrorAction SilentlyContinue
           "USERNAME=$username" >> $env:GITHUB_OUTPUT
 
+      - name: Organizar ícones da área de trabalho
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $chromeCandidates = @(
+            "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",
+            "$env:ProgramFiles(x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "$env:LOCALAPPDATA\\Google\\Chrome\\Application\\chrome.exe"
+          )
+          $chrome = $chromeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $chrome) {
+            $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+            if ($winget) {
+              & $winget.Source install --id Google.Chrome --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+              $chrome = $chromeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            }
+          }
+
+          $edgeCandidates = @(
+            "$env:ProgramFiles(x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe"
+          )
+          $edge = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $edge) { throw "Microsoft Edge não foi encontrado no runner." }
+          if (-not $chrome) { throw "Google Chrome não foi encontrado nem pôde ser instalado." }
+
+          $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+          New-Item -ItemType Directory -Path $desktop -Force | Out-Null
+          Get-ChildItem -LiteralPath $desktop -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in @(".lnk", ".url", ".website") } |
+            Remove-Item -Force
+
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcuts = @(
+            @{ Name = "Microsoft Edge"; Target = $edge; Icon = $edge },
+            @{ Name = "Google Chrome"; Target = $chrome; Icon = $chrome },
+            @{ Name = "Gerenciador de Tarefas"; Target = "$env:WINDIR\\System32\\Taskmgr.exe"; Icon = "$env:WINDIR\\System32\\Taskmgr.exe" }
+          )
+          foreach ($item in $shortcuts) {
+            $link = $shell.CreateShortcut((Join-Path $desktop ($item.Name + ".lnk")))
+            $link.TargetPath = $item.Target
+            $link.WorkingDirectory = Split-Path -Parent $item.Target
+            $link.IconLocation = $item.Icon
+            $link.Save()
+          }
+          Write-Host "Área de trabalho organizada: Edge, Chrome e Gerenciador de Tarefas."
+
       - name: Instalar Tailscale
         shell: pwsh
         run: |
@@ -101,13 +148,17 @@ jobs:
       - name: Autorizar Tailscale pelo link e obter IP
         id: tailscale
         shell: pwsh
+        timeout-minutes: 20
         run: |
           $ErrorActionPreference = "Stop"
-          $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
+          $ts = "$env:ProgramFiles\\Tailscale\\tailscale.exe"
           if (!(Test-Path -LiteralPath $ts)) { throw "Executável do Tailscale não encontrado: $ts" }
 
-          # Inicia o login em segundo plano para que o link de autorização
-          # possa ser publicado no resumo enquanto o Tailscale aguarda aprovação.
+          $service = Get-Service -Name "Tailscale" -ErrorAction SilentlyContinue
+          if (-not $service) { throw "O serviço do Tailscale não foi instalado." }
+          if ($service.Status -ne "Running") { Start-Service -Name "Tailscale" }
+          $service.WaitForStatus("Running", [TimeSpan]::FromSeconds(60))
+
           $stdout = Join-Path $env:TEMP "tailscale-up-out.txt"
           $stderr = Join-Path $env:TEMP "tailscale-up-err.txt"
           Remove-Item $stdout,$stderr -Force -ErrorAction SilentlyContinue
@@ -116,9 +167,8 @@ jobs:
           $ip = $null
           $loginUrl = $null
           $published = $false
-          for ($i = 0; $i -lt 120 -and -not $ip; $i++) {
+          for ($i = 0; $i -lt 180 -and -not $ip; $i++) {
             Start-Sleep -Seconds 5
-
             $output = ""
             if (Test-Path $stdout) { $output += Get-Content $stdout -Raw -ErrorAction SilentlyContinue }
             if (Test-Path $stderr) { $output += Get-Content $stderr -Raw -ErrorAction SilentlyContinue }
@@ -130,23 +180,29 @@ jobs:
               @"
           ## Autorizar ASTRA CORE no Tailscale
 
-          Abra este link e aprove o novo dispositivo:
+          Abra este link, aprove o dispositivo e aguarde alguns segundos:
           $loginUrl
 
-          Depois de aprovar, esta execução continuará automaticamente e exibirá o IP para conectar pelo Windows App.
+          Assim que a conexão for confirmada, o workflow seguirá automaticamente para os dados de RDP.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              Write-Host "Link de autorização do Tailscale: $loginUrl"
+              Write-Host "Link de autorização do Tailscale publicado no resumo da execução."
               $published = $true
             }
 
-            $candidate = & $ts ip -4 2>$null
-            if ($LASTEXITCODE -eq 0 -and $candidate) {
-              $value = ($candidate | Select-Object -First 1).Trim()
-              if ($value -match '^100\.') { $ip = $value }
+            $statusText = & $ts status --json 2>$null
+            if ($LASTEXITCODE -eq 0 -and $statusText) {
+              try {
+                $status = ($statusText -join [Environment]::NewLine) | ConvertFrom-Json
+                if ($status.BackendState -eq "Running" -and $status.Self.TailscaleIPs) {
+                  $ip = $status.Self.TailscaleIPs | Where-Object { $_ -match '^100\.' } | Select-Object -First 1
+                }
+              } catch {
+                Write-Host "Aguardando o Tailscale retornar um estado JSON válido..."
+              }
             }
 
-            if ($proc.HasExited -and -not $ip -and -not $loginUrl -and $proc.ExitCode -ne 0) {
-              throw "O Tailscale encerrou sem gerar link de autorização. Saída: $output"
+            if (-not $ip -and $proc.HasExited -and $proc.ExitCode -ne 0 -and -not $loginUrl) {
+              throw "O comando de autenticação do Tailscale encerrou com erro. Saída: $output"
             }
           }
 
@@ -154,8 +210,10 @@ jobs:
             $output = ""
             if (Test-Path $stdout) { $output += Get-Content $stdout -Raw -ErrorAction SilentlyContinue }
             if (Test-Path $stderr) { $output += Get-Content $stderr -Raw -ErrorAction SilentlyContinue }
-            throw "Não foi possível concluir a autorização do Tailscale em 10 minutos. Saída: $output"
+            throw "O Tailscale não confirmou a conexão em 15 minutos. Verifique se o dispositivo foi aprovado na tailnet. Saída: $output"
           }
+
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
           "IP=$ip" >> $env:GITHUB_OUTPUT
           Write-Host "Tailscale conectado. IPv4: $ip"
 
