@@ -206,7 +206,14 @@ jobs:
 
           Assim que a conexão for confirmada, o workflow seguirá automaticamente para os dados de RDP.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              Write-Host "Link de autorização do Tailscale publicado no resumo da execução."
+              Write-Host ""
+              Write-Host "=============================================="
+              Write-Host "LINK PARA AUTORIZAR O ASTRA CORE NO TAILSCALE:"
+              Write-Host $loginUrl
+              Write-Host "Abra o link acima para aprovar este dispositivo."
+              Write-Host "=============================================="
+              Write-Host ""
+              Write-Host "Link de autorização também publicado no resumo da execução."
               $published = $true
             }
 
