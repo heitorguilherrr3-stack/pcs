@@ -169,15 +169,15 @@ jobs:
           $loginUrl = $null
           $published = $false
           $ip = $null
-          $status = $null
+          $lastState = ""
           $deadline = (Get-Date).AddMinutes(15)
 
           while ((Get-Date) -lt $deadline -and -not $ip) {
-            Start-Sleep -Seconds 4
+            Start-Sleep -Seconds 5
+
             $output = ""
             if (Test-Path $stdout) { $output += (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) }
             if (Test-Path $stderr) { $output += (Get-Content $stderr -Raw -ErrorAction SilentlyContinue) }
-
             if (-not $loginUrl -and $output -match 'https://login\.tailscale\.com/a/[A-Za-z0-9]+') {
               $loginUrl = $Matches[0]
             }
@@ -189,12 +189,21 @@ jobs:
                 if (-not $loginUrl -and $status.AuthURL -match '^https://login\.tailscale\.com/') {
                   $loginUrl = $status.AuthURL
                 }
-                if ($status.BackendState -eq "Running") {
-                  $ip = & $ts ip -4 2>$null | Select-Object -First 1
-                  if ($LASTEXITCODE -ne 0 -or $ip -notmatch '^100\.') { $ip = $null }
+
+                # Use the IP field returned by status --json (the previously verified working method).
+                if ($status.BackendState -eq "Running" -and $status.Self -and $status.Self.TailscaleIPs) {
+                  $ip = $status.Self.TailscaleIPs | Where-Object { $_ -match '^100\.' } | Select-Object -First 1
+                }
+
+                if ($status.BackendState -ne $lastState) {
+                  Write-Host "Estado do Tailscale: $($status.BackendState)"
+                  $lastState = $status.BackendState
                 }
               } catch {
-                Write-Host "Aguardando o Tailscale retornar um estado válido..."
+                if ($lastState -ne "StatusUnavailable") {
+                  Write-Host "Aguardando status válido do Tailscale..."
+                  $lastState = "StatusUnavailable"
+                }
               }
             }
 
@@ -202,29 +211,16 @@ jobs:
               @"
           ## Autorizar ASTRA CORE no Tailscale
 
-          **Abra o link abaixo, entre na conta Tailscale correta e aprove o dispositivo:**
+          Abra este link, aprove o dispositivo e aguarde a conexão automática:
 
           $loginUrl
-
-          Esta execução continuará verificando a autorização automaticamente. Depois da aprovação, ela avançará para testar o RDP.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              Write-Host ""
-              Write-Host "=================================================="
-              Write-Host "LINK PARA AUTORIZAR O ASTRA CORE NO TAILSCALE:"
-              Write-Host $loginUrl
-              Write-Host "Aguardando você aprovar o dispositivo..."
-              Write-Host "=================================================="
+              Write-Host "Link de autorização publicado no resumo da execução."
               $published = $true
             }
 
-            if ($status) { Write-Host "Estado atual do Tailscale: $($status.BackendState)" }
-            else { Write-Host "Aguardando o serviço Tailscale..." }
-
             if ($proc.HasExited -and $proc.ExitCode -ne 0 -and -not $loginUrl -and -not $ip) {
-              $output = ""
-              if (Test-Path $stdout) { $output += (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) }
-              if (Test-Path $stderr) { $output += (Get-Content $stderr -Raw -ErrorAction SilentlyContinue) }
-              throw "O Tailscale encerrou com erro antes de fornecer o link de autorização. Saída: $output"
+              throw "O comando tailscale up terminou com erro antes de gerar o link. Saída: $output"
             }
           }
 
@@ -232,18 +228,17 @@ jobs:
             $output = ""
             if (Test-Path $stdout) { $output += (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) }
             if (Test-Path $stderr) { $output += (Get-Content $stderr -Raw -ErrorAction SilentlyContinue) }
-            $state = if ($status) { $status.BackendState } else { "indisponível" }
-            throw "A autorização não foi confirmada em 15 minutos. Estado final: $state. Abra o link do resumo da execução, aprove o dispositivo e confira se ele aparece como conectado no Tailscale. Saída: $output"
+            throw "O Tailscale não confirmou BackendState=Running com Self.TailscaleIPs em 15 minutos. Saída: $output"
           }
 
           & $ts set --unattended=true
           if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Não foi possível ativar o modo unattended; o Tailscale conectou, mas pode exigir sessão Windows ativa."
+            Write-Warning "Tailscale conectado, mas não foi possível ativar o modo unattended."
           }
 
           if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
           "IP=$ip" >> $env:GITHUB_OUTPUT
-          Write-Host "Tailscale autorizado e conectado. IPv4: $ip"
+          Write-Host "Tailscale conectado. IPv4: $ip"
           "Tailscale conectado com sucesso. IPv4: $ip" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Testar RDP e publicar dados de conexão
