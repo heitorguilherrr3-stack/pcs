@@ -208,14 +208,22 @@ jobs:
             }
 
             if ($loginUrl -and -not $published) {
+              Write-Host ""
+              Write-Host "============================================================"
+              Write-Host "LINK DE AUTORIZAÇÃO DO TAILSCALE:"
+              Write-Host $loginUrl
+              Write-Host "Abra o link acima para autorizar o ASTRA CORE."
+              Write-Host "============================================================"
+              Write-Host ""
               @"
           ## Autorizar ASTRA CORE no Tailscale
 
-          Abra este link, aprove o dispositivo e aguarde a conexão automática:
+          **CLIQUE PARA AUTORIZAR O PC:**
 
-          $loginUrl
+          [$loginUrl]($loginUrl)
+
+          Depois de autorizar, o workflow continuará automaticamente e mostrará o IP para RDP.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              Write-Host "Link de autorização publicado no resumo da execução."
               $published = $true
             }
 
