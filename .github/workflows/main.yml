@@ -144,7 +144,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $installer = Join-Path $env:TEMP "tailscale-setup.msi"
-          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi" -OutFile $installer
+          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" -OutFile $installer
           Start-Process msiexec.exe -ArgumentList @("/i", $installer, "/quiet", "/norestart") -Wait
           Remove-Item $installer -Force
 
@@ -157,43 +157,44 @@ jobs:
           $ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
           if (!(Test-Path -LiteralPath $ts)) { throw "Executável do Tailscale não encontrado: $ts" }
 
-          $service = Get-Service -Name "Tailscale" -ErrorAction SilentlyContinue
-          if (-not $service) { throw "O serviço do Tailscale não foi instalado." }
+          $service = Get-Service -Name "Tailscale" -ErrorAction Stop
           if ($service.Status -ne "Running") { Start-Service -Name "Tailscale" }
-          $service.WaitForStatus("Running", [TimeSpan]::FromSeconds(60))
+          (Get-Service -Name "Tailscale").WaitForStatus("Running", [TimeSpan]::FromSeconds(90))
 
           $stdout = Join-Path $env:TEMP "tailscale-up-out.txt"
           $stderr = Join-Path $env:TEMP "tailscale-up-err.txt"
           Remove-Item $stdout,$stderr -Force -ErrorAction SilentlyContinue
           $proc = Start-Process -FilePath $ts -ArgumentList @("up", "--hostname=astra-core-$env:GITHUB_RUN_ID", "--accept-routes") -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 
-          $ip = $null
           $loginUrl = $null
           $published = $false
-          for ($i = 0; $i -lt 180 -and -not $ip; $i++) {
-            Start-Sleep -Seconds 5
+          $ip = $null
+          $status = $null
+          $deadline = (Get-Date).AddMinutes(15)
+
+          while ((Get-Date) -lt $deadline -and -not $ip) {
+            Start-Sleep -Seconds 4
             $output = ""
-            if (Test-Path $stdout) { $output += Get-Content $stdout -Raw -ErrorAction SilentlyContinue }
-            if (Test-Path $stderr) { $output += Get-Content $stderr -Raw -ErrorAction SilentlyContinue }
+            if (Test-Path $stdout) { $output += (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) }
+            if (Test-Path $stderr) { $output += (Get-Content $stderr -Raw -ErrorAction SilentlyContinue) }
 
             if (-not $loginUrl -and $output -match 'https://login\.tailscale\.com/a/[A-Za-z0-9]+') {
               $loginUrl = $Matches[0]
             }
+
             $statusText = & $ts status --json 2>$null
             if ($LASTEXITCODE -eq 0 -and $statusText) {
               try {
                 $status = ($statusText -join [Environment]::NewLine) | ConvertFrom-Json
-
-                # No Windows, o endereço de autenticação também pode vir no campo AuthURL do status.
                 if (-not $loginUrl -and $status.AuthURL -match '^https://login\.tailscale\.com/') {
                   $loginUrl = $status.AuthURL
                 }
-
-                if ($status.BackendState -eq "Running" -and $status.Self.TailscaleIPs) {
-                  $ip = $status.Self.TailscaleIPs | Where-Object { $_ -match '^100\.' } | Select-Object -First 1
+                if ($status.BackendState -eq "Running") {
+                  $ip = & $ts ip -4 2>$null | Select-Object -First 1
+                  if ($LASTEXITCODE -ne 0 -or $ip -notmatch '^100\.') { $ip = $null }
                 }
               } catch {
-                Write-Host "Aguardando o Tailscale retornar um estado JSON válido..."
+                Write-Host "Aguardando o Tailscale retornar um estado válido..."
               }
             }
 
@@ -201,37 +202,49 @@ jobs:
               @"
           ## Autorizar ASTRA CORE no Tailscale
 
-          Abra este link, aprove o dispositivo e aguarde alguns segundos:
+          **Abra o link abaixo, entre na conta Tailscale correta e aprove o dispositivo:**
+
           $loginUrl
 
-          Assim que a conexão for confirmada, o workflow seguirá automaticamente para os dados de RDP.
+          Esta execução continuará verificando a autorização automaticamente. Depois da aprovação, ela avançará para testar o RDP.
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
               Write-Host ""
-              Write-Host "=============================================="
+              Write-Host "=================================================="
               Write-Host "LINK PARA AUTORIZAR O ASTRA CORE NO TAILSCALE:"
               Write-Host $loginUrl
-              Write-Host "Abra o link acima para aprovar este dispositivo."
-              Write-Host "=============================================="
-              Write-Host ""
-              Write-Host "Link de autorização também publicado no resumo da execução."
+              Write-Host "Aguardando você aprovar o dispositivo..."
+              Write-Host "=================================================="
               $published = $true
             }
 
-            if (-not $ip -and $proc.HasExited -and $proc.ExitCode -ne 0 -and -not $loginUrl) {
-              throw "O comando de autenticação do Tailscale encerrou com erro. Saída: $output"
+            if ($status) { Write-Host "Estado atual do Tailscale: $($status.BackendState)" }
+            else { Write-Host "Aguardando o serviço Tailscale..." }
+
+            if ($proc.HasExited -and $proc.ExitCode -ne 0 -and -not $loginUrl -and -not $ip) {
+              $output = ""
+              if (Test-Path $stdout) { $output += (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) }
+              if (Test-Path $stderr) { $output += (Get-Content $stderr -Raw -ErrorAction SilentlyContinue) }
+              throw "O Tailscale encerrou com erro antes de fornecer o link de autorização. Saída: $output"
             }
           }
 
           if (-not $ip) {
             $output = ""
-            if (Test-Path $stdout) { $output += Get-Content $stdout -Raw -ErrorAction SilentlyContinue }
-            if (Test-Path $stderr) { $output += Get-Content $stderr -Raw -ErrorAction SilentlyContinue }
-            throw "O Tailscale não confirmou a conexão em 15 minutos. Verifique se o dispositivo foi aprovado na tailnet. Saída: $output"
+            if (Test-Path $stdout) { $output += (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) }
+            if (Test-Path $stderr) { $output += (Get-Content $stderr -Raw -ErrorAction SilentlyContinue) }
+            $state = if ($status) { $status.BackendState } else { "indisponível" }
+            throw "A autorização não foi confirmada em 15 minutos. Estado final: $state. Abra o link do resumo da execução, aprove o dispositivo e confira se ele aparece como conectado no Tailscale. Saída: $output"
+          }
+
+          & $ts set --unattended=true
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Não foi possível ativar o modo unattended; o Tailscale conectou, mas pode exigir sessão Windows ativa."
           }
 
           if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
           "IP=$ip" >> $env:GITHUB_OUTPUT
-          Write-Host "Tailscale conectado. IPv4: $ip"
+          Write-Host "Tailscale autorizado e conectado. IPv4: $ip"
+          "Tailscale conectado com sucesso. IPv4: $ip" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - name: Testar RDP e publicar dados de conexão
         shell: pwsh
