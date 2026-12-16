@@ -77,19 +77,21 @@ jobs:
             throw "MeshCentral não iniciou: $logs"
           }
 
-          # Reverse SSH tunnel via localhost.run; avoids Cloudflare Quick Tunnel HTTP 429.
+          # Pinggy HTTPS reverse tunnel. Unlike the shared localhost.run free pool,
+          # Pinggy documents a 60-minute free tunnel and provides HTTPS + WebSocket forwarding.
           $url = $null
-          $tunnelLog = Join-Path $env:RUNNER_TEMP "localhostrun.log"
-          $tunnelErr = Join-Path $env:RUNNER_TEMP "localhostrun.err"
+          $tunnelLog = Join-Path $env:RUNNER_TEMP "pinggy.log"
+          $tunnelErr = Join-Path $env:RUNNER_TEMP "pinggy.err"
           Remove-Item $tunnelLog,$tunnelErr -Force -ErrorAction SilentlyContinue
           $sshArgs = @(
+            "-p","443",
             "-o","StrictHostKeyChecking=no",
             "-o","UserKnownHostsFile=NUL",
             "-o","ServerAliveInterval=30",
             "-o","ServerAliveCountMax=3",
             "-o","ExitOnForwardFailure=yes",
-            "-R","80:127.0.0.1:4430",
-            "nokey@localhost.run"
+            "-R0:127.0.0.1:4430",
+            "free.pinggy.io"
           )
           $tunnel = Start-Process -FilePath $ssh -ArgumentList $sshArgs -PassThru -NoNewWindow -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErr
           $until = (Get-Date).AddMinutes(3)
@@ -98,17 +100,15 @@ jobs:
             $raw = ""
             if (Test-Path $tunnelLog) { $raw += Get-Content $tunnelLog -Raw -ErrorAction SilentlyContinue }
             if (Test-Path $tunnelErr) { $raw += Get-Content $tunnelErr -Raw -ErrorAction SilentlyContinue }
-            if ($raw -match 'https://[a-z0-9.-]+\.(localhost\.run|app\.lhr\.life)') { $url = $Matches[0] }
+            if ($raw -match 'https://[a-z0-9.-]*pinggy[a-z0-9.-]*') { $url = $Matches[0] }
           }
           if (-not $url) {
             $details = ""
             if (Test-Path $tunnelLog) { $details += Get-Content $tunnelLog -Raw }
             if (Test-Path $tunnelErr) { $details += Get-Content $tunnelErr -Raw }
-            throw "localhost.run não criou o túnel SSH: $details"
+            throw "Pinggy não criou o túnel HTTPS: $details"
           }
 
-          # localhost.run throttles free tunnels when probed repeatedly. Resolve once,
-          # wait for its initial TLS route, then make a single long-timeout probe.
           $verified = $false
           $hostName = ([uri]$url).Host
           for ($check=1; $check -le 12 -and -not $verified; $check++) {
@@ -116,20 +116,19 @@ jobs:
               Resolve-DnsName $hostName -ErrorAction Stop | Out-Null
               $verified = $true
             } catch {
-              Write-Host "Aguardando DNS do túnel ($check/12): $($_.Exception.Message)"
+              Write-Host "Aguardando DNS do túnel Pinggy ($check/12): $($_.Exception.Message)"
               Start-Sleep -Seconds 5
             }
           }
           if (-not $verified) { throw "O DNS do endereço $url não foi publicado." }
-          Start-Sleep -Seconds 65
           try {
-            $probe = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 100
-            Write-Host "Túnel HTTPS respondeu com HTTP $($probe.StatusCode)."
+            $probe = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 30
+            Write-Host "Pinggy HTTPS respondeu com HTTP $($probe.StatusCode)."
           } catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -ge 400 -and [int]$_.Exception.Response.StatusCode -lt 500) {
-              Write-Host "Túnel HTTPS respondeu com HTTP $([int]$_.Exception.Response.StatusCode)."
+              Write-Host "Pinggy HTTPS respondeu com HTTP $([int]$_.Exception.Response.StatusCode)."
             } else {
-              throw "O túnel foi criado, mas não respondeu pelo HTTPS: $($_.Exception.Message)"
+              throw "Pinggy criou o endereço, mas o HTTPS não respondeu: $($_.Exception.Message)"
             }
           }
 
@@ -147,7 +146,7 @@ jobs:
           $loginOk = $false
           for ($i=0; $i -lt 150; $i++) {
             Start-Sleep -Seconds 10
-            if ($server.HasExited -or $tunnel.HasExited) { throw "MeshCentral ou Cloudflare encerrou inesperadamente." }
+            if ($server.HasExited -or $tunnel.HasExited) { throw "MeshCentral ou Pinggy encerrou inesperadamente." }
             $out = (& $node $meshctrl listusers --url "ws://127.0.0.1:4430" --loginuser "AstraCore" --loginpass $env:ASTRA_CORE_PASSWORD 2>&1 | Out-String)
             $exit = $LASTEXITCODE
             if ($exit -eq 0 -and $out -notmatch '(?i)invalid login|authentication failed|unable to connect|temporarily blocked|too many failed login attempts|access denied|error:') {
@@ -176,7 +175,7 @@ jobs:
           "Agente instalado. O PC ficará disponível enquanto esta execução estiver ativa." | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           while ($true) {
             if ($server.HasExited) { throw "MeshCentral encerrou inesperadamente." }
-            if ($tunnel.HasExited) { throw "Túnel Cloudflare encerrou inesperadamente." }
+            if ($tunnel.HasExited) { throw "Túnel Pinggy encerrou inesperadamente." }
             Start-Sleep -Seconds 60
             Write-Host "ASTRA CORE ativo - $(Get-Date -Format o)"
           }
