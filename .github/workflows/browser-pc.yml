@@ -34,22 +34,35 @@ jobs:
       - name: Criar túnel HTTPS temporário
         id: tunnel
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $ErrorActionPreference = "Stop"
-          $log = Join-Path $env:RUNNER_TEMP "cloudflared.log"
-          $err = Join-Path $env:RUNNER_TEMP "cloudflared.err"
-          $p = Start-Process -FilePath $env:CLOUDFLARED -ArgumentList @("tunnel","--no-autoupdate","--url","http://127.0.0.1:4430") -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
           $url = $null
-          $until = (Get-Date).AddMinutes(3)
-          while ((Get-Date) -lt $until -and -not $url) {
-            Start-Sleep -Seconds 2
-            $raw = ""
-            if (Test-Path $log) { $raw += Get-Content $log -Raw -ErrorAction SilentlyContinue }
-            if (Test-Path $err) { $raw += Get-Content $err -Raw -ErrorAction SilentlyContinue }
-            if ($raw -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0] }
-            if ($p.HasExited) { throw "Cloudflare Tunnel encerrou antes de gerar o link: $raw" }
+          $lastOutput = ""
+          for ($attempt = 1; $attempt -le 5 -and -not $url; $attempt++) {
+            $log = Join-Path $env:RUNNER_TEMP "cloudflared-$attempt.log"
+            $err = Join-Path $env:RUNNER_TEMP "cloudflared-$attempt.err"
+            Remove-Item $log,$err -Force -ErrorAction SilentlyContinue
+            Write-Host "Solicitando Cloudflare Quick Tunnel (tentativa $attempt/5)..."
+            $p = Start-Process -FilePath $env:CLOUDFLARED -ArgumentList @("tunnel","--no-autoupdate","--url","http://127.0.0.1:4430") -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+            $until = (Get-Date).AddSeconds(35)
+            while ((Get-Date) -lt $until -and -not $url -and -not $p.HasExited) {
+              Start-Sleep -Seconds 2
+              $raw = ""
+              if (Test-Path $log) { $raw += Get-Content $log -Raw -ErrorAction SilentlyContinue }
+              if (Test-Path $err) { $raw += Get-Content $err -Raw -ErrorAction SilentlyContinue }
+              $lastOutput = $raw
+              if ($raw -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0] }
+            }
+            if ($url) {
+              "CLOUDFLARED_PID=$($p.Id)" >> $env:GITHUB_ENV
+              break
+            }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Write-Warning "Tunnel não provisionado nesta tentativa: $lastOutput"
+            if ($attempt -lt 5) { Start-Sleep -Seconds (10 * $attempt) }
           }
-          if (-not $url) { throw "O Cloudflare Tunnel não gerou um endereço em 3 minutos." }
+          if (-not $url) { throw "Cloudflare não provisionou um Quick Tunnel após 5 tentativas. Última saída: $lastOutput" }
           $hostName = ([uri]$url).Host
           "PUBLIC_URL=$url" >> $env:GITHUB_OUTPUT
           "PUBLIC_HOST=$hostName" >> $env:GITHUB_OUTPUT
@@ -58,7 +71,7 @@ jobs:
           **Endereço:** $url
           **Usuário:** AstraCore
           **Senha:** a mesma configurada no segredo ASTRA_CORE_PASSWORD.
-          
+
           Abra o link e crie a conta AstraCore com essa senha. O workflow detectará a conta, criará o grupo e instalará o agente no Windows automaticamente.
           "@ | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
