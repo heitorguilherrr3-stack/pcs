@@ -114,7 +114,7 @@ jobs:
             if ($server.HasExited -or $tunnel.HasExited) { throw "MeshCentral ou Cloudflare encerrou inesperadamente." }
             $out = (& $node $meshctrl listusers --url "ws://127.0.0.1:4430" --loginuser "AstraCore" --loginpass $env:ASTRA_CORE_PASSWORD 2>&1 | Out-String)
             $exit = $LASTEXITCODE
-            if ($exit -eq 0 -and $out -notmatch '(?i)invalid login|authentication failed|unable to connect|error:') {
+            if ($exit -eq 0 -and $out -notmatch '(?i)invalid login|authentication failed|unable to connect|temporarily blocked|too many failed login attempts|access denied|error:') {
               $loginOk = $true
               break
             }
@@ -126,7 +126,7 @@ jobs:
           & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @loginArgs
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar grupo de dispositivos." }
 
-          $groupOut = (& $node $meshctrl listdevicegroups --nameexists "ASTRA CORE PC" @args 2>&1 | Out-String).Trim()
+          $groupOut = (& $node $meshctrl listdevicegroups --nameexists "ASTRA CORE PC" @loginArgs 2>&1 | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $groupOut -match '(?i)invalid login|unable to connect|error:') { throw "Falha ao consultar grupo: $groupOut" }
           $meshId = [regex]::Match($groupOut, '[a-fA-F0-9]{32,}').Value
           if (-not $meshId) { throw "ID do grupo não retornado: $groupOut" }
