@@ -151,10 +151,9 @@ jobs:
 
           # Bloqueia novos cadastros depois que a conta proprietária existe.
           $cfgPath = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data\config.json"
-          $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
-          $domainCfg = $cfg.domains.PSObject.Properties['']
-          if ($null -eq $domainCfg) { throw "Configuração do domínio padrão não encontrada." }
-          $domainCfg.Value.NewAccounts = $false
+          $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable
+          if (-not $cfg.domains.ContainsKey("")) { throw "Configuração do domínio padrão não encontrada." }
+          $cfg.domains[""].NewAccounts = $false
           $cfg | ConvertTo-Json -Depth 10 | Set-Content $cfgPath -Encoding UTF8
           Stop-Process -Id $env:MESH_PID -Force
           Start-Sleep -Seconds 3
