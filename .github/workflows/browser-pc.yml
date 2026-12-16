@@ -98,7 +98,7 @@ jobs:
             $raw = ""
             if (Test-Path $tunnelLog) { $raw += Get-Content $tunnelLog -Raw -ErrorAction SilentlyContinue }
             if (Test-Path $tunnelErr) { $raw += Get-Content $tunnelErr -Raw -ErrorAction SilentlyContinue }
-            if ($raw -match 'https://[a-z0-9.-]+\.localhost\.run') { $url = $Matches[0] }
+            if ($raw -match 'https://[a-z0-9.-]+\\.(localhost\\.run|app\\.lhr\\.life)') { $url = $Matches[0] }
           }
           if (-not $url) {
             $details = ""
