@@ -141,10 +141,15 @@ jobs:
           $loginOk = $false
           for ($i=0; $i -lt 150; $i++) {
             Start-Sleep -Seconds 10
-            $null = & $node $meshctrl listusers --url "ws://127.0.0.1:4430" --loginuser "AstraCore" --loginpass $env:ASTRA_CORE_PASSWORD 2>&1
-            if ($LASTEXITCODE -eq 0) { $loginOk = $true; break }
+            $loginOutput = (& $node $meshctrl listusers --url "ws://127.0.0.1:4430" --loginuser "AstraCore" --loginpass $env:ASTRA_CORE_PASSWORD 2>&1 | Out-String)
+            $loginExit = $LASTEXITCODE
+            if ($loginExit -eq 0 -and $loginOutput -notmatch '(?i)invalid login|authentication failed|error:') {
+              $loginOk = $true
+              break
+            }
+            if (($i % 6) -eq 0) { Write-Host "Aguardando criação da conta AstraCore e validação da senha... ($([int](($i+1)*10/60)) min)" }
           }
-          if (-not $loginOk) { throw "Conta AstraCore não autenticada em 25 minutos. Crie-a no endereço HTTPS do resumo." }
+          if (-not $loginOk) { throw "Não foi possível autenticar. Abra o HTTPS no resumo, crie a conta AstraCore e use exatamente a senha do segredo ASTRA_CORE_PASSWORD. Se a conta já existir, atualize esse segredo para a senha correta e execute novamente." }
 
           $cfgPath = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data/config.json"
           $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable
@@ -173,14 +178,10 @@ jobs:
           $loginArgs = @("--url","ws://127.0.0.1:4430","--loginuser","AstraCore","--loginpass",$env:ASTRA_CORE_PASSWORD)
           & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @loginArgs
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o grupo ASTRA CORE PC." }
-          $groupsRaw = & $node $meshctrl listdevicegroups --json @loginArgs
-          if ($LASTEXITCODE -ne 0) { throw "Falha ao listar grupos do MeshCentral." }
-          $groups = ($groupsRaw | Out-String) | ConvertFrom-Json
-          $group = @($groups) | Where-Object { $_.name -eq "ASTRA CORE PC" -or $_.Name -eq "ASTRA CORE PC" } | Select-Object -First 1
-          if (-not $group) { throw "Grupo ASTRA CORE PC não encontrado." }
-          $meshId = [string]$group._id
-          if ($meshId -match "/") { $meshId = ($meshId -split "/")[-1] }
-          if ([string]::IsNullOrWhiteSpace($meshId)) { throw "ID do grupo não retornado." }
+          $groupOutput = (& $node $meshctrl listdevicegroups --nameexists "ASTRA CORE PC" @loginArgs 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $groupOutput -match '(?i)invalid login|error:') { throw "Falha ao consultar o grupo ASTRA CORE PC: $groupOutput" }
+          $meshId = [regex]::Match($groupOutput, '[a-fA-F0-9]{32,}').Value
+          if ([string]::IsNullOrWhiteSpace($meshId)) { throw "O MeshCentral não retornou o ID do grupo. Resposta: $groupOutput" }
 
           $agent = Join-Path $env:RUNNER_TEMP "astra-meshagent.exe"
           Invoke-WebRequest "http://127.0.0.1:4430/meshagents?id=4&meshid=$meshId&installflags=2" -OutFile $agent -UseBasicParsing
