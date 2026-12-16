@@ -122,8 +122,8 @@ jobs:
           }
           if (-not $loginOk) { throw "Autenticação não concluída. Crie AstraCore no endereço HTTPS do resumo usando exatamente a senha do segredo ASTRA_CORE_PASSWORD." }
 
-          $args = @("--url","ws://127.0.0.1:4430","--loginuser","AstraCore","--loginpass",$env:ASTRA_CORE_PASSWORD)
-          & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @args
+          $loginArgs = @("--url","ws://127.0.0.1:4430","--loginuser","AstraCore","--loginpass",$env:ASTRA_CORE_PASSWORD)
+          & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @loginArgs
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar grupo de dispositivos." }
 
           $groupOut = (& $node $meshctrl listdevicegroups --nameexists "ASTRA CORE PC" @args 2>&1 | Out-String).Trim()
