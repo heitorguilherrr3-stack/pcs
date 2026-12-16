@@ -83,19 +83,41 @@ jobs:
           $tunnel = $null
           for ($attempt=1; $attempt -le 5 -and -not $url; $attempt++) {
             Remove-Item $tunnelLog,$tunnelErr -Force -ErrorAction SilentlyContinue
-            $tunnel = Start-Process -FilePath $cloudflared -ArgumentList @("tunnel","--no-autoupdate","--url","http://127.0.0.1:4430") -PassThru -NoNewWindow -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErr
-            $until = (Get-Date).AddSeconds(40)
-            while ((Get-Date) -lt $until -and -not $url -and -not $tunnel.HasExited) {
+            $tunnel = Start-Process -FilePath $cloudflared -ArgumentList @("tunnel","--no-autoupdate","--protocol","http2","--url","http://127.0.0.1:4430") -PassThru -NoNewWindow -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErr
+            $candidate = $null
+            $until = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $until -and -not $candidate -and -not $tunnel.HasExited) {
               Start-Sleep -Seconds 2
               $raw = ""
               if (Test-Path $tunnelLog) { $raw += Get-Content $tunnelLog -Raw -ErrorAction SilentlyContinue }
               if (Test-Path $tunnelErr) { $raw += Get-Content $tunnelErr -Raw -ErrorAction SilentlyContinue }
-              if ($raw -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0] }
+              if ($raw -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $candidate = $Matches[0] }
             }
+
+            if ($candidate -and -not $tunnel.HasExited) {
+              # Só publicar um endereço depois de confirmar DNS e HTTPS a partir do próprio runner.
+              for ($check=1; $check -le 12 -and -not $url; $check++) {
+                try {
+                  $hostName = ([uri]$candidate).Host
+                  Resolve-DnsName $hostName -ErrorAction Stop | Out-Null
+                  $probe = Invoke-WebRequest -Uri $candidate -UseBasicParsing -TimeoutSec 15
+                  if ($probe.StatusCode -ge 200 -and $probe.StatusCode -lt 500) { $url = $candidate }
+                } catch {
+                  Write-Host "Aguardando DNS/HTTPS do túnel ($check/12): $($_.Exception.Message)"
+                }
+                if (-not $url -and -not $tunnel.HasExited) { Start-Sleep -Seconds 5 }
+              }
+            }
+
             if (-not $url -and $tunnel -and -not $tunnel.HasExited) { Stop-Process -Id $tunnel.Id -Force -ErrorAction SilentlyContinue }
             if (-not $url -and $attempt -lt 5) { Start-Sleep -Seconds (10 * $attempt) }
           }
-          if (-not $url) { throw "Cloudflare não criou o túnel. $(Get-Content $tunnelErr -Raw -ErrorAction SilentlyContinue)" }
+          if (-not $url) {
+            $details = ""
+            if (Test-Path $tunnelLog) { $details += Get-Content $tunnelLog -Raw }
+            if (Test-Path $tunnelErr) { $details += Get-Content $tunnelErr -Raw }
+            throw "Cloudflare não criou um endereço com DNS e HTTPS válidos. $details"
+          }
 
           $url | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           @"
