@@ -93,28 +93,11 @@ jobs:
             "-R0:127.0.0.1:4430",
             "free.pinggy.io"
           )
-          # Pinggy may ask for an empty SSH password. Use redirected stdin and
-          # send the required Enter so the unattended GitHub runner does not hang.
-          $psi = [System.Diagnostics.ProcessStartInfo]::new()
-          $psi.FileName = $ssh
-          $psi.UseShellExecute = $false
-          $psi.CreateNoWindow = $true
-          $psi.RedirectStandardInput = $true
-          $psi.RedirectStandardOutput = $true
-          $psi.RedirectStandardError = $true
-          foreach ($arg in $sshArgs) { [void]$psi.ArgumentList.Add($arg) }
-          $tunnel = [System.Diagnostics.Process]::new()
-          $tunnel.StartInfo = $psi
-          $tunnelOut = [System.IO.StreamWriter]::new($tunnelLog, $false)
-          $tunnelErrOut = [System.IO.StreamWriter]::new($tunnelErr, $false)
-          $tunnel.add_OutputDataReceived({ param($sender,$e) if ($null -ne $e.Data) { $tunnelOut.WriteLine($e.Data); $tunnelOut.Flush() } }.GetNewClosure())
-          $tunnel.add_ErrorDataReceived({ param($sender,$e) if ($null -ne $e.Data) { $tunnelErrOut.WriteLine($e.Data); $tunnelErrOut.Flush() } }.GetNewClosure())
-          [void]$tunnel.Start()
-          $tunnel.BeginOutputReadLine()
-          $tunnel.BeginErrorReadLine()
-          $tunnel.StandardInput.WriteLine("")
-          $tunnel.StandardInput.Flush()
-          $tunnel.StandardInput.Close()
+          # Feed the empty password response through cmd.exe stdin.
+          # PowerShell event callbacks are avoided because they require a runspace.
+          $sshArgsText = ($sshArgs | ForEach-Object { '"' + ($_ -replace '"','\\"') + '"' }) -join ' '
+          $cmdLine = '/d /s /c "echo.|"' + $ssh + '" ' + $sshArgsText + ' 1>"' + $tunnelLog + '" 2>"' + $tunnelErr + '"'
+          $tunnel = Start-Process -FilePath $env:ComSpec -ArgumentList $cmdLine -PassThru -NoNewWindow
           $until = (Get-Date).AddMinutes(3)
           while ((Get-Date) -lt $until -and -not $url -and -not $tunnel.HasExited) {
             Start-Sleep -Seconds 2
