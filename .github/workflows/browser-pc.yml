@@ -155,7 +155,55 @@ jobs:
           if (-not $cfg.domains.ContainsKey("")) { throw "Configuração do domínio padrão não encontrada." }
           $cfg.domains[""].NewAccounts = $false
           $cfg | ConvertTo-Json -Depth 10 | Set-Content $cfgPath -Encoding UTF8
-          Stop-Process -Id $env:MESH_PID -Force
+          # MeshCentral pode iniciar um processo filho; encerra apenas processos cujo comando aponta para esta instalação.
+          $meshProcesses = Get-CimInstance Win32_Process | Where-Object {
+            $_.Name -match '^node(\.exe)?
+          $serverLog = Join-Path $env:RUNNER_TEMP "meshcentral.log"
+          $serverErr = Join-Path $env:RUNNER_TEMP "meshcentral.err"
+          $server = Start-Process -FilePath $node -ArgumentList @((Join-Path $env:GITHUB_WORKSPACE "node_modules\meshcentral")) -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
+          $ready = $false
+          for ($i=0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            try { $null = Invoke-WebRequest "http://127.0.0.1:4430/" -UseBasicParsing -TimeoutSec 3; $ready = $true; break } catch {}
+          }
+          if (-not $ready) { throw "MeshCentral não voltou após bloquear novos cadastros." }
+
+          $loginArgs = @("--url","ws://127.0.0.1:4430","--loginuser","AstraCore","--loginpass",$env:ASTRA_CORE_PASSWORD)
+          & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @loginArgs
+          if ($LASTEXITCODE -ne 0) { throw "Não foi possível criar o grupo de dispositivos." }
+
+          $groupsRaw = & $node $meshctrl listdevicegroups --json @loginArgs
+          if ($LASTEXITCODE -ne 0) { throw "Não foi possível listar o grupo criado." }
+          $groupsText = ($groupsRaw | Out-String)
+          $groups = $groupsText | ConvertFrom-Json
+          $group = @($groups) | Where-Object { $_.name -eq "ASTRA CORE PC" -or $_.Name -eq "ASTRA CORE PC" } | Select-Object -First 1
+          if (-not $group) { throw "O grupo ASTRA CORE PC não apareceu na lista de dispositivos." }
+          $meshId = [string]$group._id
+          if ($meshId -match "/") { $meshId = ($meshId -split "/")[-1] }
+          if ([string]::IsNullOrWhiteSpace($meshId)) { throw "ID do grupo não foi retornado pelo MeshCentral." }
+
+          $agentUrl = "http://127.0.0.1:4430/meshagents?id=4&meshid=$meshId&installflags=2"
+          $agent = Join-Path $env:RUNNER_TEMP "astra-meshagent.exe"
+          Invoke-WebRequest -Uri $agentUrl -OutFile $agent -UseBasicParsing
+          if (!(Test-Path $agent) -or (Get-Item $agent).Length -lt 100000) { throw "Download do agente MeshCentral falhou." }
+          $install = Start-Process -FilePath $agent -ArgumentList @("-install") -PassThru -Wait
+          Start-Sleep -Seconds 20
+          Write-Host "Agente MeshCentral instalado. Aguardando o dispositivo aparecer no painel."
+          "Agente Windows instalado no runner." | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Manter ASTRA CORE disponível
+        shell: pwsh
+        run: |
+          Write-Host "ASTRA CORE ativo. Abra o endereço HTTPS publicado no resumo e entre na área Desktop."
+          while ($true) {
+            Start-Sleep -Seconds 300
+            Write-Host "Sessão ASTRA CORE ativa - $(Get-Date -Format o)"
+          }
+ -and $_.CommandLine -and $_.CommandLine.Contains((Join-Path $env:GITHUB_WORKSPACE "node_modules\meshcentral"))
+          }
+          foreach ($proc in $meshProcesses) {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+          }
           Start-Sleep -Seconds 3
           $serverLog = Join-Path $env:RUNNER_TEMP "meshcentral.log"
           $serverErr = Join-Path $env:RUNNER_TEMP "meshcentral.err"
