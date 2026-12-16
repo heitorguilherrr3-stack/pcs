@@ -151,30 +151,8 @@ jobs:
           }
           if (-not $loginOk) { throw "Não foi possível autenticar. Abra o HTTPS no resumo, crie a conta AstraCore e use exatamente a senha do segredo ASTRA_CORE_PASSWORD. Se a conta já existir, atualize esse segredo para a senha correta e execute novamente." }
 
-          $cfgPath = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data/config.json"
-          $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable
-          $cfg.domains[""].NewAccounts = $false
-          $cfg | ConvertTo-Json -Depth 10 | Set-Content $cfgPath -Encoding UTF8
-
-          $listener = Get-NetTCPConnection -LocalPort 4430 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($listener) {
-            Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 3
-          }
-          $serverLog = Join-Path $env:RUNNER_TEMP "meshcentral.log"
-          $serverErr = Join-Path $env:RUNNER_TEMP "meshcentral.err"
-          $entry = Join-Path $env:GITHUB_WORKSPACE "node_modules/meshcentral"
-          $server = Start-Process -FilePath $node -ArgumentList @($entry) -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
-          $ready = $false
-          for ($i=0; $i -lt 60; $i++) {
-            Start-Sleep -Seconds 2
-            try {
-              $r = Invoke-WebRequest "http://127.0.0.1:4430/" -UseBasicParsing -TimeoutSec 3
-              if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { $ready = $true; break }
-            } catch {}
-          }
-          if (-not $ready) { throw "MeshCentral não voltou após desativar novos cadastros." }
-
+          # Não reiniciar o MeshCentral aqui: isso estava invalidando a sessão autenticada
+          # no runner. Primeiro provisionamos o grupo e o agente na instância já autenticada.
           $loginArgs = @("--url","ws://127.0.0.1:4430","--loginuser","AstraCore","--loginpass",$env:ASTRA_CORE_PASSWORD)
           & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @loginArgs
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o grupo ASTRA CORE PC." }
