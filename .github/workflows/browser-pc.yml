@@ -149,22 +149,28 @@ jobs:
             throw "A conta AstraCore não foi criada/autenticada em 25 minutos. Abra o endereço do resumo, crie a conta com o usuário AstraCore e a senha ASTRA_CORE_PASSWORD, e tente novamente."
           }
 
-          # Bloqueia novos cadastros depois que a conta proprietária existe.
-          $cfgPath = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data\config.json"
+          # Desativa novos cadastros e reinicia MeshCentral usando o PID que realmente escuta a porta.
+          $cfgPath = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data\\config.json"
           $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json -AsHashtable
-          if (-not $cfg.domains.ContainsKey("")) { throw "Configuração do domínio padrão não encontrada." }
           $cfg.domains[""].NewAccounts = $false
           $cfg | ConvertTo-Json -Depth 10 | Set-Content $cfgPath -Encoding UTF8
-          # MeshCentral pode iniciar um processo filho; encerra apenas processos cujo comando aponta para esta instalação.
-          $meshProcesses = Get-CimInstance Win32_Process | Where-Object {
-            $_.Name -match '^node(\.exe)?
+
+          $listener = Get-NetTCPConnection -LocalPort 4430 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($listener) {
+            Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+          }
+
           $serverLog = Join-Path $env:RUNNER_TEMP "meshcentral.log"
           $serverErr = Join-Path $env:RUNNER_TEMP "meshcentral.err"
-          $server = Start-Process -FilePath $node -ArgumentList @((Join-Path $env:GITHUB_WORKSPACE "node_modules\meshcentral")) -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
+          $server = Start-Process -FilePath $node -ArgumentList @((Join-Path $env:GITHUB_WORKSPACE "node_modules\\meshcentral")) -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
           $ready = $false
           for ($i=0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 2
-            try { $null = Invoke-WebRequest "http://127.0.0.1:4430/" -UseBasicParsing -TimeoutSec 3; $ready = $true; break } catch {}
+            try {
+              $r = Invoke-WebRequest "http://127.0.0.1:4430/" -UseBasicParsing -TimeoutSec 3
+              if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { $ready = $true; break }
+            } catch {}
           }
           if (-not $ready) { throw "MeshCentral não voltou após bloquear novos cadastros." }
 
