@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07152f"><meta name="description" content="ASTRA CORE — PC na nuvem pelo navegador.">
+<title>ASTRA CORE — Cloud PC</title>
+<style>
+:root{color-scheme:dark;--bg:#061126;--panel:#0c1d3b;--line:#1b3b6c;--blue:#1688ff;--cyan:#21d4ff;--muted:#91a9cb}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -20%,#123c78 0,transparent 55%),linear-gradient(145deg,#050d1e,#081a38 60%,#061126);font:15px Inter,system-ui,Segoe UI,sans-serif;color:#eff7ff}
+main{width:min(920px,100%);margin:auto;padding:28px 18px 50px}.top{display:flex;align-items:center;gap:13px;margin:8px 0 42px}.mark{width:48px;height:48px;border-radius:15px;background:linear-gradient(145deg,#0874f9,#21d4ff);display:grid;place-items:center;box-shadow:0 8px 35px #0874f955;font-size:23px}.brand{font-weight:900;letter-spacing:1.5px;font-size:20px}.brand span{display:block;color:#20caff;font-size:11px;letter-spacing:4px;margin-top:1px}
+.hero{text-align:center;margin-bottom:30px}.eyebrow{color:#40c9ff;text-transform:uppercase;letter-spacing:3px;font-size:11px;font-weight:800}.hero h1{font-size:clamp(32px,7vw,56px);line-height:1.04;margin:12px 0;background:linear-gradient(100deg,#fff,#83caff 55%,#21d4ff);background-clip:text;color:transparent}.hero p{color:var(--muted);max-width:580px;margin:0 auto;line-height:1.6}
+.panel{background:linear-gradient(145deg,#10264aee,#091a35ee);border:1px solid #234878;border-radius:24px;padding:clamp(18px,4vw,32px);box-shadow:0 24px 80px #0007}
+.screen{aspect-ratio:16/9;border:1px solid #244b7d;border-radius:16px;background:radial-gradient(ellipse at center,#102b51,#061126 70%);display:grid;place-items:center;text-align:center;overflow:hidden;position:relative}.screen:before{content:"";position:absolute;inset:0;background:linear-gradient(120deg,transparent 35%,#1b77d20c 50%,transparent 65%)}.screenIcon{font-size:42px;color:#42caff}.screen strong{display:block;font-size:18px;margin:10px 0}.screen small{color:var(--muted)}
+.status{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:22px 0 12px}.pill{font-size:11px;color:#ffd98a;background:#5b421c66;border:1px solid #8c692c;padding:6px 10px;border-radius:99px}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:16px 0 22px}.step{border:1px solid #1b3b65;background:#091a34;border-radius:12px;padding:11px 9px;color:#7894ba;font-size:12px}.step b{display:block;color:#b8cce8;font-size:13px;margin-bottom:4px}.step.active{border-color:#1688ff;color:#8fdcff;background:#0b2a50}
+button{width:100%;border:0;border-radius:14px;padding:16px;background:linear-gradient(100deg,#0877f9,#13b9ec);color:white;font-weight:850;font-size:16px;cursor:pointer;box-shadow:0 9px 28px #0877f944}button:disabled{opacity:.5;cursor:not-allowed}
+.note{color:#91a9cb;font-size:12px;line-height:1.6;margin:16px 2px 0}.foot{text-align:center;color:#5f7da5;font-size:11px;margin-top:24px}
+@media(max-width:560px){main{padding:18px 13px 35px}.top{margin-bottom:32px}.steps{grid-template-columns:repeat(2,1fr)}.step:last-child{grid-column:span 2}}
+</style></head>
+<body><main>
+<header class="top"><div class="mark">☁</div><div class="brand">ASTRA CORE<span>CLOUD PC</span></div></header>
+<section class="hero"><div class="eyebrow">Seu espaço. Sua sessão. Na nuvem.</div><h1>Seu PC, direto no navegador.</h1><p>Abra pelo Chrome, conecte e controle sua sessão sem instalar Moonlight no dispositivo de acesso.</p></section>
+<section class="panel">
+<div class="screen" id="screen"><div><div class="screenIcon">◉</div><strong id="screenTitle">Aguardando servidor</strong><small id="screenSub">A transmissão ainda não está configurada.</small></div></div>
+<div class="status"><b>Conexão ASTRA CORE</b><span class="pill" id="state">SERVIDOR NÃO CONFIGURADO</span></div>
+<div class="steps">
+<div class="step"><b>10% · Recebendo dados</b>Inicialização</div><div class="step"><b>46% · Configurando sessão</b>Preparação</div><div class="step"><b>78% · Configurando controles</b>Entrada</div><div class="step"><b>86% · Conectando sessão</b>WebRTC</div><div class="step"><b>99% · Entrando</b>Vídeo e áudio</div><div class="step"><b>100% · Conectado</b>Pronto para jogar</div>
+</div>
+<button id="connect">Conectar ao meu PC</button>
+<p class="note" id="note">O site está publicado como interface. Para iniciar uma sessão real, ainda é necessário um host Windows com captura/encoder, agente de entrada e sinalização WebRTC. Nenhum servidor foi conectado; o botão não simula uma conexão.</p>
+</section><div class="foot">ASTRA CORE · CLOUD GAMING · ACESSO WEB</div>
+</main>
+<script>
+const btn=document.getElementById('connect');btn.addEventListener('click',()=>{document.getElementById('screenTitle').textContent='Host de transmissão indisponível';document.getElementById('screenSub').textContent='A interface está pronta, mas não há um agente WebRTC conectado ao runner.';document.getElementById('state').textContent='AGUARDANDO HOST';document.getElementById('note').textContent='Não foi iniciada uma sessão falsa. Configure o host de captura e sinalização para habilitar vídeo, áudio, mouse e controle virtual.';});
+</script></body></html>
