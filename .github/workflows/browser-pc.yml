@@ -1,0 +1,186 @@
+name: ASTRA CORE - Browser PC (MeshCentral)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-pc:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar MeshCentral
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          npm install meshcentral
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar MeshCentral." }
+
+      - name: Baixar Cloudflare Tunnel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = Join-Path $env:RUNNER_TEMP "cloudflared.exe"
+          Invoke-WebRequest "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile $bin
+          if (!(Test-Path $bin)) { throw "cloudflared não foi baixado." }
+          "CLOUDFLARED=$bin" >> $env:GITHUB_ENV
+
+      - name: Criar túnel HTTPS temporário
+        id: tunnel
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $log = Join-Path $env:RUNNER_TEMP "cloudflared.log"
+          $err = Join-Path $env:RUNNER_TEMP "cloudflared.err"
+          $p = Start-Process -FilePath $env:CLOUDFLARED -ArgumentList @("tunnel","--no-autoupdate","--url","http://127.0.0.1:4430") -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+          $url = $null
+          $until = (Get-Date).AddMinutes(3)
+          while ((Get-Date) -lt $until -and -not $url) {
+            Start-Sleep -Seconds 2
+            $raw = ""
+            if (Test-Path $log) { $raw += Get-Content $log -Raw -ErrorAction SilentlyContinue }
+            if (Test-Path $err) { $raw += Get-Content $err -Raw -ErrorAction SilentlyContinue }
+            if ($raw -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0] }
+            if ($p.HasExited) { throw "Cloudflare Tunnel encerrou antes de gerar o link: $raw" }
+          }
+          if (-not $url) { throw "O Cloudflare Tunnel não gerou um endereço em 3 minutos." }
+          $hostName = ([uri]$url).Host
+          "PUBLIC_URL=$url" >> $env:GITHUB_OUTPUT
+          "PUBLIC_HOST=$hostName" >> $env:GITHUB_OUTPUT
+          @"
+          ## ASTRA CORE — abrir no navegador
+          **Endereço:** $url
+          **Usuário:** AstraCore
+          **Senha:** a mesma configurada no segredo ASTRA_CORE_PASSWORD.
+          
+          Abra o link e crie a conta AstraCore com essa senha. O workflow detectará a conta, criará o grupo e instalará o agente no Windows automaticamente.
+          "@ | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Configurar servidor MeshCentral
+        shell: pwsh
+        env:
+          PUBLIC_HOST: ${{ steps.tunnel.outputs.PUBLIC_HOST }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $data = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data"
+          New-Item -ItemType Directory -Path $data -Force | Out-Null
+          $cfg = @{
+            settings = @{
+              Cert = $env:PUBLIC_HOST
+              Port = 4430
+              AliasPort = 443
+              RedirPort = 0
+              TlsOffload = $true
+              WANonly = $true
+              WebRTC = $true
+              SessionKey = [guid]::NewGuid().ToString("N") + [guid]::NewGuid().ToString("N")
+              AgentPong = 120
+            }
+            domains = @{
+              "" = @{
+                Title = "ASTRA CORE"
+                NewAccounts = $true
+                UserNameIsEmail = $false
+              }
+            }
+          }
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $data "config.json") -Encoding UTF8
+          $env:NODE_ENV = "production"
+          $serverLog = Join-Path $env:RUNNER_TEMP "meshcentral.log"
+          $serverErr = Join-Path $env:RUNNER_TEMP "meshcentral.err"
+          $node = (Get-Command node.exe).Source
+          $entry = Join-Path $env:GITHUB_WORKSPACE "node_modules\meshcentral"
+          $server = Start-Process -FilePath $node -ArgumentList @($entry) -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
+          "MESH_PID=$($server.Id)" >> $env:GITHUB_ENV
+          $ready = $false
+          for ($i=0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:4430/" -UseBasicParsing -TimeoutSec 3
+              if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { $ready = $true; break }
+            } catch {}
+            if ($server.HasExited) { break }
+          }
+          if (-not $ready) {
+            $logs = ""
+            if (Test-Path $serverLog) { $logs += Get-Content $serverLog -Raw }
+            if (Test-Path $serverErr) { $logs += Get-Content $serverErr -Raw }
+            throw "MeshCentral não iniciou corretamente. $logs"
+          }
+
+      - name: Aguardar criação da conta ASTRA CORE e instalar agente
+        shell: pwsh
+        env:
+          ASTRA_CORE_PASSWORD: ${{ secrets.ASTRA_CORE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:ASTRA_CORE_PASSWORD)) {
+            throw "Configure o segredo ASTRA_CORE_PASSWORD em Settings > Secrets and variables > Actions."
+          }
+          $meshctrl = Join-Path $env:GITHUB_WORKSPACE "node_modules\meshcentral\meshctrl.js"
+          $node = (Get-Command node.exe).Source
+          $loginOk = $false
+          Write-Host "Abra o link publicado no resumo e crie a conta AstraCore usando a senha do segredo ASTRA_CORE_PASSWORD."
+          for ($i=0; $i -lt 150; $i++) {
+            Start-Sleep -Seconds 10
+            $output = & $node $meshctrl listusers --url "ws://127.0.0.1:4430" --loginuser "AstraCore" --loginpass $env:ASTRA_CORE_PASSWORD 2>&1
+            if ($LASTEXITCODE -eq 0) { $loginOk = $true; break }
+          }
+          if (-not $loginOk) {
+            throw "A conta AstraCore não foi criada/autenticada em 25 minutos. Abra o endereço do resumo, crie a conta com o usuário AstraCore e a senha ASTRA_CORE_PASSWORD, e tente novamente."
+          }
+
+          # Bloqueia novos cadastros depois que a conta proprietária existe.
+          $cfgPath = Join-Path $env:GITHUB_WORKSPACE "meshcentral-data\config.json"
+          $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+          $cfg.domains.''.NewAccounts = $false
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content $cfgPath -Encoding UTF8
+          Stop-Process -Id $env:MESH_PID -Force
+          Start-Sleep -Seconds 3
+          $serverLog = Join-Path $env:RUNNER_TEMP "meshcentral.log"
+          $serverErr = Join-Path $env:RUNNER_TEMP "meshcentral.err"
+          $server = Start-Process -FilePath $node -ArgumentList @((Join-Path $env:GITHUB_WORKSPACE "node_modules\meshcentral")) -WorkingDirectory $env:GITHUB_WORKSPACE -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
+          $ready = $false
+          for ($i=0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            try { $null = Invoke-WebRequest "http://127.0.0.1:4430/" -UseBasicParsing -TimeoutSec 3; $ready = $true; break } catch {}
+          }
+          if (-not $ready) { throw "MeshCentral não voltou após bloquear novos cadastros." }
+
+          $loginArgs = @("--url","ws://127.0.0.1:4430","--loginuser","AstraCore","--loginpass",$env:ASTRA_CORE_PASSWORD)
+          & $node $meshctrl adddevicegroup --name "ASTRA CORE PC" --desc "Windows cloud session" @loginArgs
+          if ($LASTEXITCODE -ne 0) { throw "Não foi possível criar o grupo de dispositivos." }
+
+          $groupsRaw = & $node $meshctrl listdevicegroups --json @loginArgs
+          if ($LASTEXITCODE -ne 0) { throw "Não foi possível listar o grupo criado." }
+          $groupsText = ($groupsRaw | Out-String)
+          $groups = $groupsText | ConvertFrom-Json
+          $group = @($groups) | Where-Object { $_.name -eq "ASTRA CORE PC" -or $_.Name -eq "ASTRA CORE PC" } | Select-Object -First 1
+          if (-not $group) { throw "O grupo ASTRA CORE PC não apareceu na lista de dispositivos." }
+          $meshId = [string]$group._id
+          if ($meshId -match "/") { $meshId = ($meshId -split "/")[-1] }
+          if ([string]::IsNullOrWhiteSpace($meshId)) { throw "ID do grupo não foi retornado pelo MeshCentral." }
+
+          $agentUrl = "http://127.0.0.1:4430/meshagents?id=4&meshid=$meshId&installflags=2"
+          $agent = Join-Path $env:RUNNER_TEMP "astra-meshagent.exe"
+          Invoke-WebRequest -Uri $agentUrl -OutFile $agent -UseBasicParsing
+          if (!(Test-Path $agent) -or (Get-Item $agent).Length -lt 100000) { throw "Download do agente MeshCentral falhou." }
+          $install = Start-Process -FilePath $agent -ArgumentList @("-install") -PassThru -Wait
+          Start-Sleep -Seconds 20
+          Write-Host "Agente MeshCentral instalado. Aguardando o dispositivo aparecer no painel."
+          "Agente Windows instalado no runner." | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Manter ASTRA CORE disponível
+        shell: pwsh
+        run: |
+          Write-Host "ASTRA CORE ativo. Abra o endereço HTTPS publicado no resumo e entre na área Desktop."
+          while ($true) {
+            Start-Sleep -Seconds 300
+            Write-Host "Sessão ASTRA CORE ativa - $(Get-Date -Format o)"
+          }
