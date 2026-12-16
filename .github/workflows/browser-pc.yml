@@ -107,24 +107,30 @@ jobs:
             throw "localhost.run não criou o túnel SSH: $details"
           }
 
-          # Wait until the public hostname resolves and forwards to MeshCentral.
+          # localhost.run throttles free tunnels when probed repeatedly. Resolve once,
+          # wait for its initial TLS route, then make a single long-timeout probe.
           $verified = $false
-          for ($check=1; $check -le 18 -and -not $verified; $check++) {
+          $hostName = ([uri]$url).Host
+          for ($check=1; $check -le 12 -and -not $verified; $check++) {
             try {
-              $hostName = ([uri]$url).Host
               Resolve-DnsName $hostName -ErrorAction Stop | Out-Null
-              $probe = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 15
-              if ($probe.StatusCode -ge 200 -and $probe.StatusCode -lt 500) { $verified = $true }
+              $verified = $true
             } catch {
-              Write-Host "Aguardando DNS/HTTPS do túnel SSH ($check/18): $($_.Exception.Message)"
+              Write-Host "Aguardando DNS do túnel ($check/12): $($_.Exception.Message)"
+              Start-Sleep -Seconds 5
             }
-            if (-not $verified -and -not $tunnel.HasExited) { Start-Sleep -Seconds 5 }
           }
-          if (-not $verified) {
-            $details = ""
-            if (Test-Path $tunnelLog) { $details += Get-Content $tunnelLog -Raw }
-            if (Test-Path $tunnelErr) { $details += Get-Content $tunnelErr -Raw }
-            throw "O endereço localhost.run não passou na validação DNS/HTTPS: $details"
+          if (-not $verified) { throw "O DNS do endereço $url não foi publicado." }
+          Start-Sleep -Seconds 65
+          try {
+            $probe = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 100
+            Write-Host "Túnel HTTPS respondeu com HTTP $($probe.StatusCode)."
+          } catch {
+            if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -ge 400 -and [int]$_.Exception.Response.StatusCode -lt 500) {
+              Write-Host "Túnel HTTPS respondeu com HTTP $([int]$_.Exception.Response.StatusCode)."
+            } else {
+              throw "O túnel foi criado, mas não respondeu pelo HTTPS: $($_.Exception.Message)"
+            }
           }
 
           $url | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
